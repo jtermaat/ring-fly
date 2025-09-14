@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ring Fly - 3D Flying Game</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Arial', sans-serif;
+            background: #000;
+        }
+        
+        #game-container {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+        }
+        
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            padding: 20px;
+            color: white;
+            pointer-events: none;
+            z-index: 10;
+        }
+        
+        #score {
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        
+        #game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            display: none;
+            pointer-events: auto;
+        }
+        
+        #game-over h2 {
+            font-size: 48px;
+            margin-bottom: 20px;
+            text-shadow: 3px 3px 6px rgba(0,0,0,0.7);
+        }
+        
+        #restart-btn {
+            padding: 15px 30px;
+            font-size: 20px;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        
+        #restart-btn:hover {
+            background: #45a049;
+        }
+        
+        #start-screen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: white;
+            pointer-events: auto;
+        }
+        
+        #start-screen h1 {
+            font-size: 56px;
+            margin-bottom: 20px;
+            text-shadow: 3px 3px 6px rgba(0,0,0,0.7);
+        }
+        
+        #start-screen p {
+            font-size: 18px;
+            margin-bottom: 30px;
+            opacity: 0.9;
+        }
+        
+        #start-btn {
+            padding: 15px 30px;
+            font-size: 20px;
+            background: #2196F3;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        
+        #start-btn:hover {
+            background: #1976D2;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="ui-overlay">
+            <div id="score">Score: 0</div>
+            <div id="game-over">
+                <h2>Game Over!</h2>
+                <p>Final Score: <span id="final-score">0</span></p>
+                <button id="restart-btn">Play Again</button>
+            </div>
+            <div id="start-screen">
+                <h1>Ring Fly</h1>
+                <p>Use arrow keys to fly through the rings!</p>
+                <p>↑↓ - Pitch | ←→ - Yaw</p>
+                <button id="start-btn">Start Game</button>
+            </div>
+        </div>
+    </div>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+// Bundled game code
+(function() {
+    'use strict';
+
+    // AudioManager
+    class AudioManager {
+        constructor() {
+            this.audioContext = null;
+            this.sounds = {};
+            this.masterVolume = 0.5;
+            this.initialized = false;
+            this.initializeOnUserInteraction();
+        }
+        
+        initializeOnUserInteraction() {
+            const initAudio = () => {
+                if (!this.initialized) {
+                    this.initialize();
+                    document.removeEventListener('click', initAudio);
+                    document.removeEventListener('keydown', initAudio);
+                }
+            };
+            document.addEventListener('click', initAudio);
+            document.addEventListener('keydown', initAudio);
+        }
+        
+        initialize() {
+            try {
+                this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                this.initialized = true;
+                this.createSounds();
+            } catch (e) {
+                console.warn('Web Audio API not supported:', e);
+            }
+        }
+        
+        createSounds() {
+            if (!this.audioContext) return;
+            this.sounds.score = this.createTone(523.25, 0.1, 'sine');
+            this.sounds.scoreHigh = this.createTone(659.25, 0.1, 'sine');
+            this.sounds.gameOver = this.createGameOverSound();
+        }
+        
+        createTone(frequency, duration, type = 'sine') {
+            return () => {
+                if (!this.audioContext) return;
+                const oscillator = this.audioContext.createOscillator();
+                const gainNode = this.audioContext.createGain();
+                oscillator.connect(gainNode);
+                gainNode.connect(this.audioContext.destination);
+                oscillator.frequency.value = frequency;
+                oscillator.type = type;
+                gainNode.gain.value = this.masterVolume;
+                gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + duration);
+                oscillator.start(this.audioContext.currentTime);
+                oscillator.stop(this.audioContext.currentTime + duration);
+            };
+        }
+        
+        createGameOverSound() {
+            return () => {
+                if (!this.audioContext) return;
+                const oscillator1 = this.audioContext.createOscillator();
+                const oscillator2 = this.audioContext.createOscillator();
+                const gainNode = this.audioContext.createGain();
+                oscillator1.connect(gainNode);
+                oscillator2.connect(gainNode);
+                gainNode.connect(this.audioContext.destination);
+                oscillator1.frequency.setValueAtTime(400, this.audioContext.currentTime);
+                oscillator1.frequency.exponentialRampToValueAtTime(200, this.audioContext.currentTime + 0.5);
+                oscillator2.frequency.setValueAtTime(300, this.audioContext.currentTime);
+                oscillator2.frequency.exponentialRampToValueAtTime(100, this.audioContext.currentTime + 0.5);
+                gainNode.gain.value = this.masterVolume * 0.3;
+                gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.5);
+                oscillator1.start(this.audioContext.currentTime);
+                oscillator1.stop(this.audioContext.currentTime + 0.5);
+                oscillator2.start(this.audioContext.currentTime);
+                oscillator2.stop(this.audioContext.currentTime + 0.5);
+            };
+        }
+        
+        playScoreSound() {
+            if (this.sounds.score) {
+                this.sounds.score();
+                setTimeout(() => {
+                    if (this.sounds.scoreHigh) this.sounds.scoreHigh();
+                }, 50);
+            }
+        }
+        
+        playGameOverSound() {
+            if (this.sounds.gameOver) this.sounds.gameOver();
+        }
+    }
+
+    // GameStateManager
+    class GameStateManager {
+        constructor() {
+            this.state = 'menu';
+            this.score = 0;
+            this.highScore = this.loadHighScore();
+            this.isPlaying = false;
+            this.isPaused = false;
+        }
+        
+        start() {
+            this.state = 'playing';
+            this.isPlaying = true;
+            this.isPaused = false;
+            this.score = 0;
+        }
+        
+        gameOver() {
+            this.state = 'gameover';
+            this.isPlaying = false;
+            this.isPaused = false;
+            if (this.score > this.highScore) {
+                this.highScore = this.score;
+                this.saveHighScore();
+            }
+        }
+        
+        restart() {
+            this.start();
+        }
+        
+        addScore(points) {
+            this.score += points;
+        }
+        
+        loadHighScore() {
+            const saved = localStorage.getItem('ringFlyHighScore');
+            return saved ? parseInt(saved) : 0;
+        }
+        
+        saveHighScore() {
+            localStorage.setItem('ringFlyHighScore', this.highScore.toString());
+        }
+    }
+
+    // Ship
+    class Ship {
+        constructor(scene) {
+            this.scene = scene;
+            this.mesh = null;
+            this.velocity = new THREE.Vector3(0, 0, -1);
+            this.baseSpeed = 36;
+            this.speed = this.baseSpeed;
+            this.maxSpeed = 120;
+            this.acceleration = 0.45;
+            this.turnSpeed = 2.5;
+            this.pitchSpeed = 2.5;
+            this.input = { up: false, down: false, left: false, right: false };
+            this.rotation = { yaw: 0, pitch: 0, roll: 0 };
+            this.createShip();
+            this.setupControls();
+        }
+        
+        createShip() {
+            const shipGroup = new THREE.Group();
+            
+            const bodyGeometry = new THREE.ConeGeometry(0.5, 2, 8);
+            const bodyMaterial = new THREE.MeshPhongMaterial({ 
+                color: 0x2196F3, emissive: 0x1565C0, emissiveIntensity: 0.2, shininess: 100
+            });
+            const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+            body.rotation.x = Math.PI / 2;
+            body.castShadow = true;
+            shipGroup.add(body);
+            
+            const wingGeometry = new THREE.BoxGeometry(3, 0.1, 1);
+            const wingMaterial = new THREE.MeshPhongMaterial({ 
+                color: 0x1976D2, emissive: 0x0D47A1, emissiveIntensity: 0.1
+            });
+            const wings = new THREE.Mesh(wingGeometry, wingMaterial);
+            wings.position.z = 0.3;
+            wings.castShadow = true;
+            shipGroup.add(wings);
+            
+            const tailGeometry = new THREE.BoxGeometry(0.1, 1.5, 0.5);
+            const tailMaterial = new THREE.MeshPhongMaterial({ color: 0x1565C0 });
+            const tail = new THREE.Mesh(tailGeometry, tailMaterial);
+            tail.position.z = 0.8;
+            tail.castShadow = true;
+            shipGroup.add(tail);
+            
+            const engineGeometry = new THREE.CylinderGeometry(0.2, 0.3, 0.5, 6);
+            const engineMaterial = new THREE.MeshPhongMaterial({ 
+                color: 0xFF5722, emissive: 0xFF5722, emissiveIntensity: 0.5
+            });
+            
+            const engine1 = new THREE.Mesh(engineGeometry, engineMaterial);
+            engine1.rotation.x = Math.PI / 2;
+            engine1.position.set(-0.5, 0, 1);
+            shipGroup.add(engine1);
+            
+            const engine2 = new THREE.Mesh(engineGeometry, engineMaterial);
+            engine2.rotation.x = Math.PI / 2;
+            engine2.position.set(0.5, 0, 1);
+            shipGroup.add(engine2);
+            
+            const glowLight = new THREE.PointLight(0xFF5722, 0.5, 5);
+            glowLight.position.z = 1.2;
+            shipGroup.add(glowLight);
+            
+            this.mesh = shipGroup;
+            this.scene.add(this.mesh);
+            this.mesh.position.set(0, 0, 0);
+        }
+        
+        setupControls() {
+            document.addEventListener('keydown', (e) => {
+                switch(e.key) {
+                    case 'ArrowUp': this.input.up = true; e.preventDefault(); break;
+                    case 'ArrowDown': this.input.down = true; e.preventDefault(); break;
+                    case 'ArrowLeft': this.input.left = true; e.preventDefault(); break;
+                    case 'ArrowRight': this.input.right = true; e.preventDefault(); break;
+                }
+            });
+            
+            document.addEventListener('keyup', (e) => {
+                switch(e.key) {
+                    case 'ArrowUp': this.input.up = false; e.preventDefault(); break;
+                    case 'ArrowDown': this.input.down = false; e.preventDefault(); break;
+                    case 'ArrowLeft': this.input.left = false; e.preventDefault(); break;
+                    case 'ArrowRight': this.input.right = false; e.preventDefault(); break;
+                }
+            });
+        }
+        
+        update(deltaTime) {
+            this.handleInput(deltaTime);
+            this.updateSpeed(deltaTime);
+            this.updatePosition(deltaTime);
+            this.updateRotation();
+        }
+        
+        updateSpeed(deltaTime) {
+            if (this.speed < this.maxSpeed) {
+                this.speed += this.acceleration * deltaTime;
+                this.speed = Math.min(this.speed, this.maxSpeed);
+            }
+        }
+        
+        handleInput(deltaTime) {
+            if (this.input.left) {
+                this.rotation.yaw += this.turnSpeed * deltaTime;
+                this.rotation.roll = Math.min(this.rotation.roll + deltaTime * 3, 0.5);
+            } else if (this.input.right) {
+                this.rotation.yaw -= this.turnSpeed * deltaTime;
+                this.rotation.roll = Math.max(this.rotation.roll - deltaTime * 3, -0.5);
+            } else {
+                this.rotation.roll *= 0.9;
+            }
+            
+            if (this.input.up) {
+                this.rotation.pitch += this.pitchSpeed * deltaTime;
+            } else if (this.input.down) {
+                this.rotation.pitch -= this.pitchSpeed * deltaTime;
+            }
+            
+            this.rotation.pitch = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, this.rotation.pitch));
+        }
+        
+        updatePosition(deltaTime) {
+            const direction = new THREE.Vector3(0, 0, -1);
+            const quaternion = new THREE.Quaternion();
+            const euler = new THREE.Euler(this.rotation.pitch, this.rotation.yaw, 0, 'YXZ');
+            quaternion.setFromEuler(euler);
+            direction.applyQuaternion(quaternion);
+            this.velocity = direction.multiplyScalar(this.speed);
+            this.mesh.position.add(this.velocity.clone().multiplyScalar(deltaTime));
+        }
+        
+        updateRotation() {
+            this.mesh.rotation.set(this.rotation.pitch, this.rotation.yaw, this.rotation.roll);
+        }
+        
+        getPosition() {
+            return this.mesh.position.clone();
+        }
+        
+        getDirection() {
+            const direction = new THREE.Vector3(0, 0, -1);
+            const quaternion = new THREE.Quaternion();
+            const euler = new THREE.Euler(this.rotation.pitch, this.rotation.yaw, 0, 'YXZ');
+            quaternion.setFromEuler(euler);
+            direction.applyQuaternion(quaternion);
+            return direction;
+        }
+        
+        reset() {
+            this.mesh.position.set(0, 0, 0);
+            this.rotation = { yaw: 0, pitch: 0, roll: 0 };
+            this.velocity.set(0, 0, -1);
+            this.speed = this.baseSpeed;
+            this.input = { up: false, down: false, left: false, right: false };
+        }
+        
+        getSpeed() {
+            return this.speed;
+        }
+    }
+
+    // CameraController
+    class CameraController {
+        constructor(camera, ship) {
+            this.camera = camera;
+            this.ship = ship;
+            this.offset = new THREE.Vector3(0, 5, 10);
+            this.lookAtOffset = new THREE.Vector3(0, 0, -5);
+            this.currentPosition = new THREE.Vector3();
+            this.targetPosition = new THREE.Vector3();
+            this.currentLookAt = new THREE.Vector3();
+            this.targetLookAt = new THREE.Vector3();
+            this.smoothness = 5;
+            this.lookAtSmoothness = 8;
+            this.initialize();
+        }
+        
+        initialize() {
+            const shipPos = this.ship.getPosition();
+            this.currentPosition.copy(shipPos).add(this.offset);
+            this.camera.position.copy(this.currentPosition);
+            this.currentLookAt.copy(shipPos).add(this.lookAtOffset);
+            this.camera.lookAt(this.currentLookAt);
+        }
+        
+        update(deltaTime) {
+            const shipPos = this.ship.getPosition();
+            const shipDirection = this.ship.getDirection();
+            const rotatedOffset = this.offset.clone();
+            const yawQuaternion = new THREE.Quaternion();
+            yawQuaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.ship.rotation.yaw);
+            rotatedOffset.applyQuaternion(yawQuaternion);
+            const pitchInfluence = this.ship.rotation.pitch * 0.3;
+            rotatedOffset.y += pitchInfluence * 5;
+            this.targetPosition.copy(shipPos).add(rotatedOffset);
+            this.currentPosition.lerp(this.targetPosition, this.smoothness * deltaTime);
+            this.camera.position.copy(this.currentPosition);
+            const forwardPoint = shipPos.clone().add(shipDirection.multiplyScalar(10));
+            this.targetLookAt.copy(forwardPoint);
+            this.targetLookAt.y += pitchInfluence * 2;
+            this.currentLookAt.lerp(this.targetLookAt, this.lookAtSmoothness * deltaTime);
+            this.camera.lookAt(this.currentLookAt);
+            const rollInfluence = this.ship.rotation.roll * 0.3;
+            this.camera.rotation.z = rollInfluence;
+        }
+    }
+
+    // TrackGenerator
+    class TrackGenerator {
+        constructor(scene) {
+            this.scene = scene;
+            this.rings = [];
+            this.ringSpacing = 45;
+            this.initialRingCount = 40;
+            this.ringRadius = 8;
+            this.ringThickness = 0.5;
+            this.curveIntensity = 0.3;
+            this.heightVariation = 0.2;
+            this.nextRingId = 0;
+        }
+        
+        generateInitialTrack() {
+            let position = new THREE.Vector3(0, 0, -10);
+            let direction = new THREE.Vector3(0, 0, -1);
+            
+            for (let i = 0; i < this.initialRingCount; i++) {
+                const ring = this.createRing(position.clone(), direction.clone());
+                this.rings.push(ring);
+                this.scene.add(ring.mesh);
+                
+                const nextStep = this.calculateNextStep(position, direction);
+                position = nextStep.position;
+                direction = nextStep.direction;
+            }
+        }
+        
+        calculateNextStep(currentPosition, currentDirection) {
+            const horizontalAngle = (Math.random() - 0.5) * this.curveIntensity;
+            const verticalAngle = (Math.random() - 0.5) * this.heightVariation;
+            
+            const newDirection = currentDirection.clone();
+            
+            const yawRotation = new THREE.Quaternion();
+            yawRotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), horizontalAngle);
+            newDirection.applyQuaternion(yawRotation);
+            
+            const pitchRotation = new THREE.Quaternion();
+            pitchRotation.setFromAxisAngle(new THREE.Vector3(1, 0, 0), verticalAngle);
+            newDirection.applyQuaternion(pitchRotation);
+            
+            newDirection.normalize();
+            
+            const newPosition = currentPosition.clone().add(
+                newDirection.clone().multiplyScalar(this.ringSpacing)
+            );
+            
+            return {
+                position: newPosition,
+                direction: newDirection
+            };
+        }
+        
+        createRing(position, direction) {
+            const ringGroup = new THREE.Group();
+            const geometry = new THREE.TorusGeometry(this.ringRadius, this.ringThickness, 8, 32);
+            const hue = (this.nextRingId * 20) % 360;
+            const color = new THREE.Color(`hsl(${hue}, 70%, 50%)`);
+            const material = new THREE.MeshPhongMaterial({
+                color: color, emissive: color, emissiveIntensity: 0.3, shininess: 100
+            });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            const glowLight = new THREE.PointLight(color, 0.3, 20);
+            ringGroup.add(mesh);
+            ringGroup.add(glowLight);
+            ringGroup.position.copy(position);
+            const lookAtPoint = position.clone().add(direction.multiplyScalar(5));
+            ringGroup.lookAt(lookAtPoint);
+            const innerGeometry = new THREE.TorusGeometry(this.ringRadius - this.ringThickness, 0.1, 8, 32);
+            const innerMaterial = new THREE.MeshBasicMaterial({
+                color: color, opacity: 0.3, transparent: true
+            });
+            const innerMesh = new THREE.Mesh(innerGeometry, innerMaterial);
+            ringGroup.add(innerMesh);
+            return {
+                mesh: ringGroup,
+                position: position.clone(),
+                direction: direction.clone(),
+                radius: this.ringRadius,
+                id: this.nextRingId++,
+                passed: false
+            };
+        }
+        
+        update(shipPosition) {
+            while (this.rings.length > 0 && 
+                   shipPosition.z < this.rings[0].position.z - 30) {
+                this.removeFirstRing();
+            }
+            
+            this.rings.forEach(ring => {
+                if (!ring.passed) {
+                    const distance = Math.abs(shipPosition.z - ring.position.z);
+                    const opacity = Math.min(1, Math.max(0.3, 1 - distance / 50));
+                    ring.mesh.children[0].material.opacity = opacity;
+                    ring.mesh.children[0].material.transparent = opacity < 1;
+                }
+            });
+        }
+        
+        removeFirstRing() {
+            if (this.rings.length > 0) {
+                const oldRing = this.rings.shift();
+                this.scene.remove(oldRing.mesh);
+            }
+        }
+        
+        markRingPassed(ring) {
+            ring.passed = true;
+            
+            const material = ring.mesh.children[0].material;
+            material.emissiveIntensity = 0.8;
+            material.color.setHSL(0.3, 1, 0.5);
+            material.emissive.setHSL(0.3, 1, 0.5);
+            
+            setTimeout(() => {
+                if (ring.mesh.parent) {
+                    material.emissiveIntensity = 0.1;
+                    material.opacity = 0.3;
+                    material.transparent = true;
+                }
+            }, 500);
+            
+            this.addNewRing();
+        }
+        
+        addNewRing() {
+            if (this.rings.length === 0) {
+                this.generateInitialTrack();
+                return;
+            }
+            
+            const lastRing = this.rings[this.rings.length - 1];
+            const nextStep = this.calculateNextStep(lastRing.position, lastRing.direction);
+            const newRing = this.createRing(nextStep.position, nextStep.direction);
+            this.rings.push(newRing);
+            this.scene.add(newRing.mesh);
+        }
+        
+        getRings() {
+            return this.rings;
+        }
+        
+        reset() {
+            this.rings.forEach(ring => {
+                this.scene.remove(ring.mesh);
+            });
+            this.rings = [];
+            this.nextRingId = 0;
+        }
+    }
+
+    // CollisionDetector
+    class CollisionDetector {
+        constructor() {
+            this.lastCheckedRing = null;
+            this.passedRings = new Set();
+            this.tolerance = 1.5;
+        }
+        
+        checkCollisions(ship, rings) {
+            const shipPosition = ship.getPosition();
+            for (let ring of rings) {
+                if (ring.passed || this.passedRings.has(ring.id)) continue;
+                const distanceToRingPlane = Math.abs(shipPosition.z - ring.position.z);
+                if (distanceToRingPlane < this.tolerance) {
+                    const horizontalDistance = Math.sqrt(
+                        Math.pow(shipPosition.x - ring.position.x, 2) +
+                        Math.pow(shipPosition.y - ring.position.y, 2)
+                    );
+                    if (horizontalDistance <= ring.radius) {
+                        this.passedRings.add(ring.id);
+                        this.lastCheckedRing = ring;
+                        return { type: 'ring', ring: ring };
+                    }
+                    if (this.lastCheckedRing !== ring && !ring.passed) {
+                        const behindRing = shipPosition.z < ring.position.z - this.tolerance;
+                        if (behindRing && horizontalDistance > ring.radius) {
+                            return { type: 'miss', ring: ring };
+                        }
+                    }
+                    this.lastCheckedRing = ring;
+                }
+            }
+            const activeRing = this.findActiveRing(shipPosition, rings);
+            if (activeRing && !activeRing.passed && !this.passedRings.has(activeRing.index)) {
+                const passedRingCompletely = shipPosition.z < activeRing.position.z - this.tolerance * 2;
+                if (passedRingCompletely) {
+                    const horizontalDistance = Math.sqrt(
+                        Math.pow(shipPosition.x - activeRing.position.x, 2) +
+                        Math.pow(shipPosition.y - activeRing.position.y, 2)
+                    );
+                    if (horizontalDistance > activeRing.radius * 0.8) {
+                        return { type: 'miss', ring: activeRing };
+                    }
+                }
+            }
+            return { type: 'none' };
+        }
+        
+        findActiveRing(shipPosition, rings) {
+            let closestRing = null;
+            let closestDistance = Infinity;
+            for (let ring of rings) {
+                if (ring.passed || this.passedRings.has(ring.id)) continue;
+                const distance = Math.abs(shipPosition.z - ring.position.z);
+                if (distance < closestDistance) {
+                    closestDistance = distance;
+                    closestRing = ring;
+                }
+            }
+            return closestRing;
+        }
+        
+        reset() {
+            this.lastCheckedRing = null;
+            this.passedRings.clear();
+        }
+    }
+
+    // Scene
+    class Scene {
+        constructor(scene) {
+            this.scene = scene;
+            this.stars = [];
+            this.particles = [];
+            this.createEnvironment();
+        }
+        
+        createEnvironment() {
+            this.createGradientBackground();
+            this.createStars();
+            this.createFog();
+        }
+        
+        createGradientBackground() {
+            const vertexShader = `
+                varying vec3 vWorldPosition;
+                void main() {
+                    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                    vWorldPosition = worldPosition.xyz;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `;
+            const fragmentShader = `
+                uniform vec3 topColor;
+                uniform vec3 bottomColor;
+                uniform float offset;
+                uniform float exponent;
+                varying vec3 vWorldPosition;
+                void main() {
+                    float h = normalize(vWorldPosition + offset).y;
+                    gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
+                }
+            `;
+            const uniforms = {
+                topColor: { value: new THREE.Color(0x001133) },
+                bottomColor: { value: new THREE.Color(0x000011) },
+                offset: { value: 33 },
+                exponent: { value: 0.6 }
+            };
+            const skyGeo = new THREE.SphereGeometry(500, 32, 15);
+            const skyMat = new THREE.ShaderMaterial({
+                uniforms: uniforms,
+                vertexShader: vertexShader,
+                fragmentShader: fragmentShader,
+                side: THREE.BackSide
+            });
+            const sky = new THREE.Mesh(skyGeo, skyMat);
+            this.scene.add(sky);
+        }
+        
+        createStars() {
+            const starGeometry = new THREE.BufferGeometry();
+            const starCount = 2000;
+            const positions = new Float32Array(starCount * 3);
+            const colors = new Float32Array(starCount * 3);
+            const sizes = new Float32Array(starCount);
+            for (let i = 0; i < starCount; i++) {
+                const i3 = i * 3;
+                const radius = 200 + Math.random() * 300;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(Math.random() * 2 - 1);
+                positions[i3] = radius * Math.sin(phi) * Math.cos(theta);
+                positions[i3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+                positions[i3 + 2] = radius * Math.cos(phi);
+                const brightness = 0.5 + Math.random() * 0.5;
+                colors[i3] = brightness;
+                colors[i3 + 1] = brightness;
+                colors[i3 + 2] = brightness;
+                sizes[i] = Math.random() * 2;
+            }
+            starGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            starGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            starGeometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+            const starMaterial = new THREE.PointsMaterial({
+                size: 1, vertexColors: true, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending
+            });
+            const stars = new THREE.Points(starGeometry, starMaterial);
+            this.scene.add(stars);
+            this.stars.push(stars);
+        }
+        
+        createFog() {
+            this.scene.fog = new THREE.FogExp2(0x000011, 0.002);
+        }
+    }
+
+    // Game
+    class Game {
+        constructor() {
+            this.renderer = null;
+            this.scene = null;
+            this.camera = null;
+            this.ship = null;
+            this.cameraController = null;
+            this.trackGenerator = null;
+            this.collisionDetector = null;
+            this.gameStateManager = null;
+            this.audioManager = null;
+            this.sceneManager = null;
+            this.animationId = null;
+            this.clock = new THREE.Clock();
+            this.init();
+        }
+        
+        init() {
+            this.setupRenderer();
+            this.setupScene();
+            this.setupCamera();
+            this.setupModules();
+            this.setupLighting();
+            window.addEventListener('resize', () => this.onWindowResize());
+        }
+        
+        setupRenderer() {
+            this.renderer = new THREE.WebGLRenderer({ antialias: true });
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+            this.renderer.setPixelRatio(window.devicePixelRatio);
+            this.renderer.shadowMap.enabled = true;
+            this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.getElementById('game-container').appendChild(this.renderer.domElement);
+        }
+        
+        setupScene() {
+            this.scene = new THREE.Scene();
+            this.sceneManager = new Scene(this.scene);
+        }
+        
+        setupCamera() {
+            this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        }
+        
+        setupModules() {
+            this.ship = new Ship(this.scene);
+            this.cameraController = new CameraController(this.camera, this.ship);
+            this.trackGenerator = new TrackGenerator(this.scene);
+            this.collisionDetector = new CollisionDetector();
+            this.gameStateManager = new GameStateManager();
+            this.audioManager = new AudioManager();
+        }
+        
+        setupLighting() {
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+            this.scene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+            directionalLight.position.set(5, 10, 5);
+            directionalLight.castShadow = true;
+            directionalLight.shadow.camera.near = 0.1;
+            directionalLight.shadow.camera.far = 100;
+            directionalLight.shadow.camera.left = -50;
+            directionalLight.shadow.camera.right = 50;
+            directionalLight.shadow.camera.top = 50;
+            directionalLight.shadow.camera.bottom = -50;
+            this.scene.add(directionalLight);
+            const pointLight = new THREE.PointLight(0x4499ff, 0.5, 100);
+            pointLight.position.set(0, 20, 0);
+            this.scene.add(pointLight);
+        }
+        
+        start() {
+            this.gameStateManager.start();
+            this.ship.reset();
+            this.trackGenerator.reset();
+            this.collisionDetector.reset();
+            this.trackGenerator.generateInitialTrack();
+            this.animate();
+        }
+        
+        restart() {
+            this.gameStateManager.restart();
+            this.ship.reset();
+            this.trackGenerator.reset();
+            this.collisionDetector.reset();
+            this.trackGenerator.generateInitialTrack();
+            document.getElementById('game-over').style.display = 'none';
+            this.animate();
+        }
+        
+        animate() {
+            if (!this.gameStateManager.isPlaying) return;
+            this.animationId = requestAnimationFrame(() => this.animate());
+            const deltaTime = this.clock.getDelta();
+            this.ship.update(deltaTime);
+            this.cameraController.update(deltaTime);
+            this.trackGenerator.update(this.ship.getPosition());
+            const collision = this.collisionDetector.checkCollisions(this.ship, this.trackGenerator.getRings());
+            if (collision.type === 'ring') {
+                this.handleRingPass(collision.ring);
+            } else if (collision.type === 'miss') {
+                this.handleGameOver();
+            }
+            this.render();
+        }
+        
+        handleRingPass(ring) {
+            this.gameStateManager.addScore(1);
+            this.audioManager.playScoreSound();
+            this.trackGenerator.markRingPassed(ring);
+            document.getElementById('score').textContent = `Score: ${this.gameStateManager.score}`;
+        }
+        
+        handleGameOver() {
+            this.gameStateManager.gameOver();
+            this.audioManager.playGameOverSound();
+            document.getElementById('final-score').textContent = this.gameStateManager.score;
+            document.getElementById('game-over').style.display = 'block';
+            if (this.animationId) {
+                cancelAnimationFrame(this.animationId);
+            }
+        }
+        
+        render() {
+            this.renderer.render(this.scene, this.camera);
+        }
+        
+        onWindowResize() {
+            this.camera.aspect = window.innerWidth / window.innerHeight;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+    }
+
+    // Initialize game
+    let game;
+    document.addEventListener('DOMContentLoaded', () => {
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const startScreen = document.getElementById('start-screen');
+        
+        startBtn.addEventListener('click', () => {
+            startScreen.style.display = 'none';
+            if (!game) {
+                game = new Game();
+            }
+            game.start();
+        });
+        
+        restartBtn.addEventListener('click', () => {
+            game.restart();
+        });
+    });
+})();
+    </script>
+</body>
+</html>

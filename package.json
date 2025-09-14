@@ -1,0 +1,13 @@
+{
+  "name": "ring-fly",
+  "version": "1.0.0",
+  "description": "3D Ring Flying Game",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "serve": "npx http-server -p 8080"
+  },
+  "keywords": ["game", "threejs", "3d"],
+  "author": "",
+  "license": "MIT"
+}
